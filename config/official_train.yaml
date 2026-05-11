@@ -1,12 +1,12 @@
 scene:
-  scene_path: "/PATH/TO/YOUR/OWN"
+  scene_path: "/home/ubt/workspace/3dgs_ws/datasets/3dgs/360_v2/garden"
   test_cameras: True
-  colmap_images: "images"
+  colmap_images: "images_8"
   colmap_eval_hold: 8
   downscale_ratio: 1
   white_background: False
   device: "cuda:0"
-  
+
 pipeline:
   convert_shs_python: False
   compute_cov3d_python: False
@@ -21,13 +21,13 @@ model:
   random_init: False
 
 train:
-  exp_name: "EXP_NAME"
+  exp_name: "garden"
   iterations: 30000
   num_workers: 8
   test_iterations: [100, 7000, 30000]
   save_iterations: [7000, 30000]
   checkpoint_iterations: []
-  cut_edge: False  # If ScanNet, set True to cut the 1% black edge
+  cut_edge: False # If ScanNet, set True to cut the 1% black edge
 
   position_lr_init: 0.00016
   position_lr_final: 0.0000016

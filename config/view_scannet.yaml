@@ -1,5 +1,5 @@
 scene:
-  scene_path: "/PATH/TO/YOUR/OWN"
+  scene_path: "/home/ubt/workspace/3dgs_ws/datasets/3dgs/360_v2/garden"
   dataset_name: "cocomap"
   test_cameras: False
   colmap_images: "images"
@@ -7,7 +7,7 @@ scene:
   downscale_ratio: 1
   white_background: False
   device: "cuda:0"
-  
+
 pipeline:
   convert_shs_python: False
   compute_cov3d_python: False
@@ -16,11 +16,11 @@ pipeline:
 
 model:
   sh_degree: 3
-  model_dir: "/PATH/TO/YOUR/OWN"
+  model_dir: "/home/ubt/workspace/3dgs_ws/src/semantic-gaussians/output/train/garden"
   dynamic: False
   load_iteration: -1
   device: "cuda:0"
 
 render:
-  fusion_dir: "/PATH/TO/YOUR/OWN/*.pt"
-  model_2d: openseg # choose from openseg, lseg, samclip, vlpart
+  fusion_dir: "/home/ubt/workspace/3dgs_ws/src/semantic-gaussians/output/fusion/garden/0.pt"
+  model_2d: samclip # choose from openseg, lseg, samclip, vlpart

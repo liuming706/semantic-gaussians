@@ -19,7 +19,7 @@ def init_dir(config):
         unique_str = str(uuid.uuid4())
         config.model.model_dir = os.path.join("./output", unique_str[0:10])
     else:
-        config.model.model_dir = f"./output/{config.train.exp_name}"
+        config.model.model_dir = f"./output/train/{config.train.exp_name}"
 
     print("Output folder: {}".format(config.model.model_dir))
     os.makedirs(config.model.model_dir, exist_ok=True)
@@ -37,7 +37,10 @@ def eval(args, iteration, scene: Scene, render_partial, writer):
         {"name": "test", "cameras": scene.getTestCameras()},
         {
             "name": "train",
-            "cameras": [scene.getTrainCameras()[idx % len(scene.getTrainCameras())] for idx in range(5, 30, 5)],
+            "cameras": [
+                scene.getTrainCameras()[idx % len(scene.getTrainCameras())]
+                for idx in range(5, 30, 5)
+            ],
         },
     )
 
@@ -65,7 +68,11 @@ def eval(args, iteration, scene: Scene, render_partial, writer):
                 psnr_test += psnr(image, gt_image).mean().double()
             psnr_test /= len(config["cameras"])
             l1_test /= len(config["cameras"])
-            print("\n[ITER {}] Evaluating {}: L1 {} PSNR {}".format(iteration, config["name"], l1_test, psnr_test))
+            print(
+                "\n[ITER {}] Evaluating {}: L1 {} PSNR {}".format(
+                    iteration, config["name"], l1_test, psnr_test
+                )
+            )
             writer.add_scalar(f"{config['name']}/l1_loss", l1_test, iteration)
             writer.add_scalar(f"{config['name']}/psnr", psnr_test, iteration)
 
@@ -98,7 +105,9 @@ def train(config):
     iter_end = torch.cuda.Event(enable_timing=True)
 
     ema_loss_for_log = 0.0
-    progress_bar = tqdm(range(first_iter, config.train.iterations), desc="Training progress")
+    progress_bar = tqdm(
+        range(first_iter, config.train.iterations), desc="Training progress"
+    )
     loader = DataLoader(
         scene.getTrainCameras(),
         batch_size=1,
@@ -126,7 +135,11 @@ def train(config):
         viewpoint_cam.cuda()
 
         # Render
-        bg = torch.rand((3), device="cuda") if config.train.random_background else background
+        bg = (
+            torch.rand((3), device="cuda")
+            if config.train.random_background
+            else background
+        )
         render_pkg = render(viewpoint_cam, gaussians, config.pipeline, bg)
         image, viewspace_point_tensor, visibility_filter, radii = (
             render_pkg["render"],
@@ -136,17 +149,21 @@ def train(config):
         )
 
         # Loss
-        gt_image = viewpoint_cam.original_image #.cuda()
+        gt_image = viewpoint_cam.original_image  # .cuda()
         if config.train.cut_edge:
             h, w = image.shape[1:3]
             ch, cw = h // 100, w // 100
             Ll1 = l1_loss(image[:, ch:-ch, cw:-cw], gt_image[:, ch:-ch, cw:-cw])
-            loss = (1.0 - config.train.lambda_dssim) * Ll1 + config.train.lambda_dssim * (
+            loss = (
+                1.0 - config.train.lambda_dssim
+            ) * Ll1 + config.train.lambda_dssim * (
                 1.0 - ssim(image[:, ch:-ch, cw:-cw], gt_image[:, ch:-ch, cw:-cw])
             )
         else:
             Ll1 = l1_loss(image, gt_image)
-            loss = (1.0 - config.train.lambda_dssim) * Ll1 + config.train.lambda_dssim * (1.0 - ssim(image, gt_image))
+            loss = (
+                1.0 - config.train.lambda_dssim
+            ) * Ll1 + config.train.lambda_dssim * (1.0 - ssim(image, gt_image))
         loss.backward()
 
         iter_end.record()
@@ -158,10 +175,17 @@ def train(config):
                 gaussians.max_radii2D[visibility_filter] = torch.max(
                     gaussians.max_radii2D[visibility_filter], radii[visibility_filter]
                 )
-                gaussians.add_densification_stats(viewspace_point_tensor, visibility_filter)
+                gaussians.add_densification_stats(
+                    viewspace_point_tensor, visibility_filter
+                )
 
-                if iteration > config.train.densify_from_iter and iteration % config.train.densification_interval == 0:
-                    size_threshold = 20 if iteration > config.train.opacity_reset_interval else None
+                if (
+                    iteration > config.train.densify_from_iter
+                    and iteration % config.train.densification_interval == 0
+                ):
+                    size_threshold = (
+                        20 if iteration > config.train.opacity_reset_interval else None
+                    )
                     gaussians.densify_and_prune(
                         config.train.densify_grad_threshold,
                         0.005,
@@ -170,7 +194,8 @@ def train(config):
                     )
 
                 if iteration % config.train.opacity_reset_interval == 0 or (
-                    config.scene.white_background and iteration == config.train.densify_from_iter
+                    config.scene.white_background
+                    and iteration == config.train.densify_from_iter
                 ):
                     gaussians.reset_opacity()
 
@@ -182,9 +207,15 @@ def train(config):
             # Logging
             writer.add_scalar("train/l1_loss", Ll1.item(), iteration)
             writer.add_scalar("train/total_loss", loss.item(), iteration)
-            writer.add_scalar("train/iter_time", iter_start.elapsed_time(iter_end), iteration)
-            writer.add_scalar("train/total_points", gaussians.get_xyz.shape[0], iteration)
-            writer.add_histogram("train/opacity_histogram", gaussians.get_opacity, iteration)
+            writer.add_scalar(
+                "train/iter_time", iter_start.elapsed_time(iter_end), iteration
+            )
+            writer.add_scalar(
+                "train/total_points", gaussians.get_xyz.shape[0], iteration
+            )
+            writer.add_histogram(
+                "train/opacity_histogram", gaussians.get_opacity, iteration
+            )
 
             # Evaluation
             if iteration in config.train.test_iterations:
@@ -199,7 +230,9 @@ def train(config):
             # Saving gaussians
             if iteration in config.train.save_iterations:
                 print("\n[ITER {}] Saving Gaussians".format(iteration))
-                point_cloud_path = os.path.join(config.model.model_dir, "point_cloud/iteration_{}".format(iteration))
+                point_cloud_path = os.path.join(
+                    config.model.model_dir, "point_cloud/iteration_{}".format(iteration)
+                )
                 gaussians.save_ply(os.path.join(point_cloud_path, "point_cloud.ply"))
             # if (iteration in config.train.checkpoint_iterations):
             #     print("\n[ITER {}] Saving Checkpoint".format(iteration))

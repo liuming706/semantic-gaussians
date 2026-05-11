@@ -27,13 +27,21 @@ def collate_fn(batch):
     for i in range(len(locs)):
         locs[i][:, 0] *= i
 
-    return torch.cat(locs), torch.cat(features), torch.cat(features_gt), torch.cat(mask), head_id[0]
+    return (
+        torch.cat(locs),
+        torch.cat(features),
+        torch.cat(features_gt),
+        torch.cat(mask),
+        head_id[0],
+    )
 
 
 def tensor_field(locs, features, voxel_size):
     return ME.TensorField(
         features=features.float(),
-        coordinates=ME.utils.batched_coordinates([locs / voxel_size], dtype=torch.float32),
+        coordinates=ME.utils.batched_coordinates(
+            [locs / voxel_size], dtype=torch.float32
+        ),
         quantization_mode=ME.SparseTensorQuantizationMode.UNWEIGHTED_AVERAGE,
         minkowski_algorithm=ME.MinkowskiAlgorithm.SPEED_OPTIMIZED,
         device="cuda",
@@ -57,11 +65,32 @@ def init_dir(config):
     return writer
 
 
+def chunked_cosine_loss(pred, target, chunk_size=4096):
+    total_loss = pred.new_tensor(0.0)
+    total_count = 0
+
+    for start in range(0, pred.shape[0], chunk_size):
+        end = min(start + chunk_size, pred.shape[0])
+        pred_chunk = pred[start:end]
+        target_chunk = target[start:end]
+        chunk_loss = 1 - torch.nn.functional.cosine_similarity(
+            pred_chunk, target_chunk, dim=-1
+        )
+        total_loss = total_loss + chunk_loss.sum()
+        total_count += end - start
+
+    return total_loss / total_count
+
+
 def distill(config):
     if config.distill.feature_type == "all":
-        model_3d = mink_unet(in_channels=56, out_channels=768, D=3, arch=config.distill.model_3d).cuda()
+        model_3d = mink_unet(
+            in_channels=56, out_channels=768, D=3, arch=config.distill.model_3d
+        ).cuda()
     elif config.distill.feature_type == "color":
-        model_3d = mink_unet(in_channels=48, out_channels=768, D=3, arch=config.distill.model_3d).cuda()
+        model_3d = mink_unet(
+            in_channels=48, out_channels=768, D=3, arch=config.distill.model_3d
+        ).cuda()
     model_2d = OpenSeg(None, "ViT-L/14@336px")
 
     writer = init_dir(config)
@@ -70,7 +99,9 @@ def distill(config):
     # scheduler = torch.optim.lr_scheduler.MultiStepLR(
     #     optimizer, config.distill.schedule_milestones, config.distill.schedule_gamma
     # )
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, config.distill.epochs)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, config.distill.epochs
+    )
 
     dataset = FeatureDataset(
         config.model.model_dir,
@@ -90,7 +121,6 @@ def distill(config):
     )
 
     ema_loss_for_log = 0.0
-    eval(config, model_3d, model_2d, dataset.voxelizer, -1)
 
     progress_bar = tqdm(
         range(config.distill.epochs * len(loader)),
@@ -112,23 +142,29 @@ def distill(config):
                 norm_mask = features_gt.norm(dim=-1) > 0
                 if norm_mask.sum() == 0:
                     continue
-                loss = (
-                    1
-                    - torch.nn.CosineSimilarity()(
-                        output[norm_mask][:, head_id * 768 : (head_id + 1) * 768], features_gt[norm_mask]
-                    )
-                ).mean()
+                valid_idx = torch.nonzero(norm_mask, as_tuple=False).squeeze(1)
+                pred = output[:, head_id * 768 : (head_id + 1) * 768]
+                loss = chunked_cosine_loss(
+                    pred.index_select(0, valid_idx),
+                    features_gt.index_select(0, valid_idx),
+                )
             elif config.distill.loss_type == "l1":
-                loss = torch.nn.L1Loss()(output[:, head_id * 768 : (head_id + 1) * 768], features_gt)
+                loss = torch.nn.L1Loss()(
+                    output[:, head_id * 768 : (head_id + 1) * 768], features_gt
+                )
             elif config.distill.loss_type == "l2":
-                loss = torch.nn.MSELoss()(output[:, head_id * 768 : (head_id + 1) * 768], features_gt)
+                loss = torch.nn.MSELoss()(
+                    output[:, head_id * 768 : (head_id + 1) * 768], features_gt
+                )
 
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
 
             writer.add_scalar("train/loss", loss.item(), progress_bar.n)
-            writer.add_scalar("lr", optimizer.state_dict()["param_groups"][0]["lr"], progress_bar.n)
+            writer.add_scalar(
+                "lr", optimizer.state_dict()["param_groups"][0]["lr"], progress_bar.n
+            )
 
             # Progress bar
             ema_loss_for_log = 0.4 * loss.item() + 0.6 * ema_loss_for_log
@@ -139,6 +175,7 @@ def distill(config):
 
         if (i + 1) % config.distill.test_interval == 0:
             eval(config, model_3d, model_2d, dataset.voxelizer, i)
+            torch.cuda.empty_cache()
 
         if (i + 1) % config.distill.save_interval == 0:
             iteration_path = os.path.join(config.distill.model_dir, f"weights/{i+1}")
@@ -152,50 +189,79 @@ def eval(config, model_3d, model_2d, voxelizer, iter):
     print("Evaluating at iteration", iter + 1)
     eval_config = deepcopy(config)
     if config.model.dynamic:
-        eval_config.scene.scene_path = os.path.join(eval_config.scene.scene_path, "tennis", "50")
-        eval_config.model.model_dir = os.path.join(eval_config.model.model_dir, "tennis")
-    else:
         eval_config.scene.scene_path = os.path.join(
-            eval_config.scene.scene_path.replace("train", "val"), "scene0011_00"
+            eval_config.scene.scene_path, "tennis", "50"
         )
-        eval_config.model.model_dir = os.path.join(eval_config.model.model_dir.replace("train", "val"), "scene0011_00")
-
-    scene = Scene(eval_config.scene)
-    gaussians = GaussianModel(eval_config.model.sh_degree)
-    if config.model.dynamic:
-        gaussians.load_dynamic_npz(os.path.join(eval_config.model.model_dir, "params.npz"), 50)
+        eval_config.model.model_dir = os.path.join(
+            eval_config.model.model_dir, "tennis"
+        )
     else:
-        loaded_iter = config.model.load_iteration
-        if loaded_iter == -1:
-            loaded_iter = searchForMaxIteration(os.path.join(eval_config.model.model_dir, "point_cloud"))
-        print(f"Loading iteration {loaded_iter}...")
-        gaussians.load_ply(
-            os.path.join(
-                eval_config.model.model_dir,
-                "point_cloud",
-                f"iteration_{loaded_iter}",
-                "point_cloud.ply",
+        scene_path_parts = os.path.normpath(eval_config.scene.scene_path).split(os.sep)
+        model_dir_parts = os.path.normpath(eval_config.model.model_dir).split(os.sep)
+        scene_name = os.path.basename(os.path.normpath(eval_config.scene.scene_path))
+
+        if "train" in scene_path_parts:
+            scene_path_parts[scene_path_parts.index("train")] = "val"
+            eval_config.scene.scene_path = os.path.join(
+                *scene_path_parts, "scene0011_00"
             )
+
+            if "train" in model_dir_parts:
+                model_dir_parts[model_dir_parts.index("train")] = "val"
+                eval_config.model.model_dir = os.path.join(
+                    *model_dir_parts, "scene0011_00"
+                )
+        elif os.path.isdir(os.path.join(eval_config.model.model_dir, scene_name, "point_cloud")):
+            eval_config.model.model_dir = os.path.join(eval_config.model.model_dir, scene_name)
+
+    was_training = model_3d.training
+    model_3d.eval()
+    with torch.no_grad():
+        scene = Scene(eval_config.scene)
+        gaussians = GaussianModel(eval_config.model.sh_degree)
+        if config.model.dynamic:
+            gaussians.load_dynamic_npz(
+                os.path.join(eval_config.model.model_dir, "params.npz"), 50
+            )
+        else:
+            loaded_iter = config.model.load_iteration
+            if loaded_iter == -1:
+                loaded_iter = searchForMaxIteration(
+                    os.path.join(eval_config.model.model_dir, "point_cloud")
+                )
+            print(f"Loading iteration {loaded_iter}...")
+            gaussians.load_ply(
+                os.path.join(
+                    eval_config.model.model_dir,
+                    "point_cloud",
+                    f"iteration_{loaded_iter}",
+                    "point_cloud.ply",
+                )
+            )
+
+        locs, features = gaussians.get_locs_and_features(config.distill.feature_type)
+        locs, features, _, _, vox_ind = voxelizer.voxelize(
+            locs, features, None, return_ind=True
+        )
+        locs = torch.from_numpy(locs).int()
+        locs = torch.cat([torch.ones(locs.shape[0], 1, dtype=torch.int), locs], dim=1)
+        features = torch.from_numpy(features).float()
+        vox_ind = torch.from_numpy(vox_ind).cuda()
+
+        sinput = ME.SparseTensor(features.cuda(), locs.cuda())
+
+        features_semantic = model_3d(sinput).F[:, :768]
+        features_semantic = features_semantic / features_semantic.norm(
+            dim=-1, keepdim=True
         )
 
-    locs, features = gaussians.get_locs_and_features(config.distill.feature_type)
-    locs, features, _, _, vox_ind = voxelizer.voxelize(locs, features, None, return_ind=True)
-    locs = torch.from_numpy(locs).int()
-    locs = torch.cat([torch.ones(locs.shape[0], 1, dtype=torch.int), locs], dim=1)
-    features = torch.from_numpy(features).float()
-    vox_ind = torch.from_numpy(vox_ind).cuda()
+        bg_color = [1, 1, 1] if eval_config.scene.white_background else [0, 0, 0]
+        background = torch.tensor(bg_color, dtype=torch.float32, device="cuda")
 
-    sinput = ME.SparseTensor(features.cuda(), locs.cuda())
-
-    features_semantic = model_3d(sinput).F[:, :768]
-    features_semantic = features_semantic / features_semantic.norm(dim=-1, keepdim=True)
-
-    bg_color = [1, 1, 1] if eval_config.scene.white_background else [0, 0, 0]
-    background = torch.tensor(bg_color, dtype=torch.float32, device="cuda")
-
-    views = scene.getTrainCameras()
-    with torch.no_grad():
-        palette, text_features = get_text_features(model_2d, dataset_name=config.scene.dataset_name)
+        views = scene.getTrainCameras()
+        palette, text_features = get_text_features(
+            model_2d, dataset_name=config.scene.dataset_name
+        )
         sim = torch.einsum("cq,dq->dc", text_features, features_semantic)
         label = sim.argmax(dim=1)
 
@@ -221,15 +287,25 @@ def eval(config, model_3d, model_2d, voxelizer, iter):
         gaussians._features_dc[vox_ind, 0] = RGB2SH(new_3d)
         gaussians._features_rest[:] = 0
 
-        iteration_path = os.path.join(eval_config.distill.model_dir, f"semantic/{iter+1}")
+        iteration_path = os.path.join(
+            eval_config.distill.model_dir, f"semantic/{iter+1}"
+        )
         os.makedirs(iteration_path, exist_ok=True)
 
         for idx, view in enumerate(tqdm(views)):
             if idx % 5 != 0:
                 continue
             view.cuda()
-            rendering = render(view, gaussians, eval_config.pipeline, background)["render"]
-            torchvision.utils.save_image(rendering, os.path.join(iteration_path, "{0:05d}".format(idx) + ".png"))
+            rendering = render(view, gaussians, eval_config.pipeline, background)[
+                "render"
+            ]
+            torchvision.utils.save_image(
+                rendering, os.path.join(iteration_path, "{0:05d}".format(idx) + ".png")
+            )
+
+    if was_training:
+        model_3d.train()
+    torch.cuda.empty_cache()
 
 
 if __name__ == "__main__":

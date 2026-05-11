@@ -1,5 +1,5 @@
 scene:
-  scene_path: "/PATH/TO/YOUR/OWN"
+  scene_path: "/home/ubt/workspace/3dgs_ws/datasets/3dgs/360_v2/garden"
   dataset_name: "cocomap"
   test_cameras: False
   colmap_images: "images"
@@ -7,7 +7,7 @@ scene:
   downscale_ratio: 1
   white_background: False
   device: "cuda:0"
-  
+
 pipeline:
   convert_shs_python: False
   compute_cov3d_python: False
@@ -16,7 +16,7 @@ pipeline:
 
 model:
   sh_degree: 3
-  model_dir: "/PATH/TO/YOUR/OWN"
+  model_dir: "/home/ubt/workspace/3dgs_ws/src/semantic-gaussians/output/train/garden"
   dynamic: False
   load_iteration: -1
   device: "cuda:0"
@@ -24,11 +24,11 @@ model:
 fusion:
   img_dim: [648, 484]
   num_workers: 8
-  model_2d: openseg # choose from openseg, lseg, samclip, vlpart
+  model_2d: samclip # choose from openseg, lseg, samclip, vlpart
   depth: render # choose from image, render, surface, none
   depth_scale: 1000.0
   visibility_threshold: 0.05
   cut_boundary: 10
   n_split_points: 999999999 # train: 80000, eval: 999999999 (large enough)
   num_rand_file_per_scene: 1 # train: 5, eval: 1
-  out_dir: "/PATH/TO/YOUR/OWN"
+  out_dir: "/home/ubt/workspace/3dgs_ws/src/semantic-gaussians/output/fusion/garden"

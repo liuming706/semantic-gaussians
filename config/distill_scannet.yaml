@@ -1,5 +1,5 @@
 scene:
-  scene_path: "/PATH/TO/YOUR/OWN"
+  scene_path: "/home/ubt/workspace/3dgs_ws/datasets/3dgs/360_v2/garden"
   dataset_name: "cocomap"
   test_cameras: False
   colmap_images: "images"
@@ -7,7 +7,7 @@ scene:
   downscale_ratio: 1
   white_background: False
   device: "cuda:0"
-  
+
 pipeline:
   convert_shs_python: False
   compute_cov3d_python: False
@@ -16,26 +16,26 @@ pipeline:
 
 model:
   sh_degree: 3
-  model_dir: "/PATH/TO/YOUR/OWN"
+  model_dir: "/home/ubt/workspace/3dgs_ws/src/semantic-gaussians/output/train"
   dynamic: False
-  load_iteration: 10000
+  load_iteration: 30000
   device: "cuda:0"
 
 fusion:
-  out_dir: "/PATH/TO/YOUR/OWN"
+  out_dir: "/home/ubt/workspace/3dgs_ws/src/semantic-gaussians/output/fusion"
 
 distill:
   exp_name: openseg_new
   model_3d: MinkUNet34A
-  voxel_size: 0.02
+  voxel_size: 0.05
   aug: True
-  feature_type: all
+  feature_type: color
   lr: 0.001
   epochs: 100
   loss_type: cosine
   schedule_milestones: [20, 40, 60, 80, 100]
   schedule_gamma: 0.3
   batch_size: 1
-  num_workers: 16
+  num_workers: 4
   test_interval: 10
   save_interval: 10
